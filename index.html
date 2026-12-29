@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VIN Match Checker – AIS QR vs VIN Sticker</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--tx:#e2e8f0;--mut:#94a3b8;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b;--acc:#38bdf8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;line-height:1.4}
+header{padding:14px 16px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}
+header p{margin:2px 0 0;color:var(--mut);font-size:13px}
+main{max-width:760px;margin:0 auto;padding:12px;display:grid;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.card h2{font-size:15px;margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.num{background:var(--acc);color:#04202e;border-radius:50%;width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+button,select,input[type=text]{font:inherit;border-radius:8px;border:1px solid var(--line);background:#0b1220;color:var(--tx);padding:9px 12px}
+button{cursor:pointer;font-weight:600;background:#0369a1;border-color:#0369a1}
+button.sec{background:#0b1220;border-color:var(--line)}
+button:disabled{opacity:.45;cursor:default}
+input[type=text]{font-family:ui-monospace,Consolas,monospace;letter-spacing:1px;text-transform:uppercase;flex:1;min-width:200px}
+.vwrap{position:relative;background:#000;border-radius:10px;overflow:hidden}
+video,canvas.view{display:block;width:100%;height:auto}
+canvas.view{touch-action:none}
+.hint{font-size:12px;color:var(--mut)}
+.status{font-size:13px;color:var(--mut);min-height:18px}
+.vin{display:flex;flex-wrap:wrap;gap:3px;margin:6px 0}
+.vin span{width:26px;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:5px;background:#0b1220;border:1px solid var(--line);font:700 17px ui-monospace,Consolas,monospace}
+.vin span.d{background:var(--bad);border-color:var(--bad);color:#fff}
+.vin span.g{border-color:var(--ok)}
+.lab{font-size:12px;color:var(--mut);margin-top:6px}
+#banner{border-radius:12px;padding:16px;text-align:center;font-size:24px;font-weight:800;background:#0b1220;border:2px dashed var(--line);color:var(--mut)}
+#banner.ok{background:rgba(34,197,94,.15);border:2px solid var(--ok);color:var(--ok)}
+#banner.bad{background:rgba(239,68,68,.15);border:2px solid var(--bad);color:var(--bad)}
+#banner small{display:block;font-size:13px;font-weight:500;margin-top:4px;color:var(--tx)}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{border-bottom:1px solid var(--line);padding:5px 4px;text-align:left;font-family:ui-monospace,Consolas,monospace}
+.pill{padding:1px 8px;border-radius:99px;font-weight:700;font-family:system-ui}
+.pill.ok{background:rgba(34,197,94,.2);color:var(--ok)}.pill.bad{background:rgba(239,68,68,.2);color:var(--bad)}
+progress{width:100%;height:8px}
+details summary{cursor:pointer;color:var(--mut);font-size:13px}
+pre{white-space:pre-wrap;font-size:11px;color:var(--mut);margin:6px 0 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>VIN Match Checker</h1>
+  <p>Scan the QR on the AIS → photograph the VIN sticker → the app reads it (OCR) and checks both VINs match.</p>
+</header>
+<main>
+
+<section class="card">
+  <h2><span class="num">1</span> Scan QR on AIS</h2>
+  <div class="vwrap"><video id="video" playsinline muted></video><canvas id="view" class="view" style="display:none"></canvas></div>
+  <div class="row">
+    <select id="camSel" title="Camera"><option>Loading cameras…</option></select>
+    <button id="btnCam" class="sec">Refresh</button>
+    <button id="btnScan">Start QR scan</button>
+    <label class="sec" style="display:inline-block"><input id="qrFile" type="file" accept="image/*" hidden><button class="sec" onclick="document.getElementById('qrFile').click()">Upload QR photo</button></label>
+  </div>
+  <div id="qrStatus" class="status">Point the camera at the QR code.</div>
+  <div class="lab">VIN from QR (you can correct it manually)</div>
+  <div class="row"><input type="text" id="qrVin" maxlength="17" placeholder="PL1…………………" autocomplete="off"></div>
+</section>
+
+<section class="card">
+  <h2><span class="num">2</span> Photo of VIN sticker</h2>
+  <div class="row">
+    <button id="btnSnap" disabled>📷 Capture sticker</button>
+    <button id="btnLive" class="sec" disabled>Back to live camera</button>
+    <button class="sec" onclick="document.getElementById('stFile').click()">Upload photo</button>
+    <input id="stFile" type="file" accept="image/*" capture="environment" hidden>
+  </div>
+  <div class="hint">After capturing: <b>drag a box around the VIN line</b> for much better OCR (optional – if you skip it, the whole photo is read).</div>
+  <div class="row">
+    <button id="btnOcr" disabled>🔎 Read VIN (OCR)</button>
+    <button id="btnClearCrop" class="sec" disabled>Clear box</button>
+  </div>
+  <progress id="prog" value="0" max="1" style="display:none"></progress>
+  <div id="ocrStatus" class="status"></div>
+  <div class="lab">VIN read from sticker (you can correct it manually)</div>
+  <div class="row"><input type="text" id="stVin" maxlength="17" placeholder="PL1…………………" autocomplete="off"></div>
+  <div id="cands" class="hint"></div>
+  <details><summary>OCR raw text</summary><pre id="raw"></pre></details>
+</section>
+
+<section class="card">
+  <h2><span class="num">3</span> Result</h2>
+  <div id="banner">Waiting for both VINs…</div>
+  <div id="diff"></div>
+  <div class="row">
+    <label class="hint">VIN must start with <input type="text" id="prefix" value="PL1" maxlength="5" style="width:70px;min-width:0;flex:none"></label>
+    <input type="text" id="opId" placeholder="Operator / body no. (optional)" style="text-transform:none;letter-spacing:0">
+    <button id="btnNext" class="sec">Next vehicle ↺</button>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Log</h2>
+  <div class="row"><button id="btnCsv" class="sec">Download CSV</button><button id="btnClr" class="sec">Clear log</button></div>
+  <table id="log"><thead><tr><th>Time</th><th>QR VIN</th><th>Sticker VIN</th><th>Result</th></tr></thead><tbody></tbody></table>
+</section>
+
+<p class="hint" style="text-align:center;padding:0 8px 24px">Runs fully in the browser – photos are not uploaded anywhere. Needs HTTPS (or localhost) for camera access. OCR can mis-read characters: always check the highlighted differences before accepting.</p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const video=$('video'), view=$('view'), vctx=view.getContext('2d');
+let stream=null, mode='idle', scanTimer=null, snap=null, crop=null, qrVinVal='', logRows=[];
+
+/* ---------------- VIN helpers (pure functions) ---------------- */
+const VIN_OK='A-HJ-NPR-Z0-9';                       // VIN never contains I, O, Q
+function cleanUp(s){return (s||'').toUpperCase().replace(/[^A-Z0-9]/g,'');}
+function fixConfusable(s){return s.replace(/[OQ]/g,'0').replace(/I/g,'1');}   // letters not allowed in a VIN
+function vinFromText(text,prefix){
+  // QR text may contain only the VIN or extra fields
+  const c=fixConfusable(cleanUp(text));
+  const re=new RegExp(cleanUp(prefix)+'['+VIN_OK+']{'+(17-cleanUp(prefix).length)+'}');
+  let m=c.match(re); if(m) return m[0];
+  m=c.match(new RegExp('['+VIN_OK+']{17}')); return m?m[0]:'';
+}
+function vinCandidates(text,prefix){
+  const p=cleanUp(prefix), out=new Map();
+  const lines=(text||'').split(/\r?\n/).map(l=>fixConfusable(cleanUp(l))).filter(Boolean);
+  const all=lines.join('');
+  [...lines,all].forEach(L=>{
+    for(let i=0;i+17<=L.length;i++){
+      const w=L.substr(i,17);
+      if(!new RegExp('^['+VIN_OK+']{17}$').test(w)) continue;
+      out.set(w,(out.get(w)||0)+(w.startsWith(p)?10:0)+1);
+    }
+  });
+  let r=[...out.entries()].sort((a,b)=>b[1]-a[1]).map(e=>e[0]);
+  const withP=r.filter(w=>w.startsWith(p)); return withP.length?withP:r;
+}
+function compareVin(a,b){
+  const diffs=[]; for(let i=0;i<17;i++) if(a[i]!==b[i]) diffs.push(i);
+  return {match:a.length===17&&b.length===17&&diffs.length===0,diffs};
+}
+
+/* ---------------- Camera ---------------- */
+async function listCams(){
+  const sel=$('camSel');
+  try{const t=await navigator.mediaDevices.getUserMedia({video:true});t.getTracks().forEach(x=>x.stop());}
+  catch(e){sel.innerHTML='<option value="">Camera blocked ('+(e.name||'error')+')</option>';return;}
+  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+  sel.innerHTML='<option value="facing:environment">📸 Rear camera (phone)</option><option value="facing:user">🤳 Front camera</option>';
+  devs.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.text='📷 '+(d.label||('Camera '+(i+1)));sel.appendChild(o);});
+}
+async function openCam(){
+  closeCam();
+  const v=$('camSel').value||'facing:environment';
+  const vc={width:{ideal:1920},height:{ideal:1080}};
+  if(v.startsWith('facing:')) vc.facingMode={ideal:v.split(':')[1]}; else vc.deviceId={exact:v};
+  try{stream=await navigator.mediaDevices.getUserMedia({video:vc});}
+  catch(e){setQr('Cannot open camera: '+e.name+'. Close other apps using it, allow camera access, then press Refresh.');return false;}
+  video.srcObject=stream; await video.play();
+  view.style.display='none'; video.style.display='block'; $('btnSnap').disabled=false; return true;
+}
+function closeCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} }
+$('camSel').onchange=()=>{ if(stream||mode==='qr') openCam().then(()=>{ if(mode==='qr') loopScan(); }); };
+$('btnCam').onclick=listCams;
+
+/* ---------------- Step 1: QR ---------------- */
+function setQr(t){$('qrStatus').textContent=t;}
+async function startScan(){
+  if(!(await openCam())) return;
+  mode='qr'; setQr('Scanning… hold the QR steady, fill about 1/3 of the frame.'); $('btnScan').textContent='Stop';
+  loopScan();
+}
+function stopScan(){mode='idle';clearTimeout(scanTimer);$('btnScan').textContent='Start QR scan';}
+$('btnScan').onclick=()=>{mode==='qr'?stopScan():startScan();};
+const tmp=document.createElement('canvas'), tctx=tmp.getContext('2d',{willReadFrequently:true});
+async function decodeCanvas(c){
+  if('BarcodeDetector' in window){
+    try{const bd=new BarcodeDetector({formats:['qr_code']});const r=await bd.detect(c);if(r.length) return r[0].rawValue;}catch(e){}
+  }
+  if(window.jsQR){
+    const d=c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,c.width,c.height);
+    const r=jsQR(d.data,c.width,c.height,{inversionAttempts:'attemptBoth'}); if(r) return r.data;
+  }
+  return null;
+}
+async function loopScan(){
+  if(mode!=='qr') return;
+  if(video.readyState>=2){
+    const s=Math.min(1,1000/video.videoWidth); tmp.width=Math.round(video.videoWidth*s); tmp.height=Math.round(video.videoHeight*s);
+    tctx.drawImage(video,0,0,tmp.width,tmp.height);
+    const txt=await decodeCanvas(tmp);
+    if(txt){ gotQr(txt); return; }
+  }
+  scanTimer=setTimeout(loopScan,150);
+}
+function gotQr(txt){
+  stopScan();
+  const vin=vinFromText(txt,$('prefix').value);
+  $('qrVin').value=vin||'';
+  setQr(vin?'QR read OK ✔ – now capture the VIN sticker below.':'QR read, but no VIN found in: "'+txt.slice(0,80)+'". Type the VIN manually.');
+  if(navigator.vibrate) navigator.vibrate(80);
+  update();
+}
+$('qrFile').onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const img=await loadImg(f); const c=document.createElement('canvas');
+  const s=Math.min(1,1600/Math.max(img.width,img.height)); c.width=img.width*s; c.height=img.height*s; c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  const txt=await decodeCanvas(c); txt?gotQr(txt):setQr('No QR found in that photo. Try a sharper, closer photo.'); e.target.value='';
+};
+function loadImg(f){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(f);});}
+
+/* ---------------- Step 2: capture + crop ---------------- */
+function showSnap(c){
+  snap=c; crop=null; stopScan(); closeCam();
+  view.width=c.width; view.height=c.height; video.style.display='none'; view.style.display='block'; drawSnap();
+  $('btnOcr').disabled=false; $('btnLive').disabled=false; $('btnClearCrop').disabled=true; $('ocrStatus').textContent='Photo captured. Drag a box around the VIN, then press Read VIN.';
+}
+function drawSnap(){
+  vctx.drawImage(snap,0,0);
+  if(crop){vctx.save();vctx.fillStyle='rgba(0,0,0,.5)';vctx.fillRect(0,0,view.width,view.height);
+    vctx.drawImage(snap,crop.x,crop.y,crop.w,crop.h,crop.x,crop.y,crop.w,crop.h);
+    vctx.strokeStyle='#facc15';vctx.lineWidth=Math.max(3,view.width/300);vctx.strokeRect(crop.x,crop.y,crop.w,crop.h);vctx.restore();}
+}
+$('btnSnap').onclick=()=>{
+  if(!video.videoWidth) return;
+  const c=document.createElement('canvas'); c.width=video.videoWidth; c.height=video.videoHeight; c.getContext('2d').drawImage(video,0,0); showSnap(c);
+};
+$('stFile').onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return; const img=await loadImg(f);
+  const s=Math.min(1,2400/Math.max(img.width,img.height)); const c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s);
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height); showSnap(c); e.target.value='';
+};
+$('btnLive').onclick=async()=>{snap=null;crop=null;$('btnOcr').disabled=true;$('btnLive').disabled=true;await openCam();};
+$('btnClearCrop').onclick=()=>{crop=null;drawSnap();$('btnClearCrop').disabled=true;};
+let drag=null;
+function pt(e){const r=view.getBoundingClientRect();const t=e.touches?e.touches[0]:e;return{x:(t.clientX-r.left)*view.width/r.width,y:(t.clientY-r.top)*view.height/r.height};}
+view.addEventListener('pointerdown',e=>{if(!snap)return;view.setPointerCapture(e.pointerId);drag=pt(e);});
+view.addEventListener('pointermove',e=>{if(!drag)return;const p=pt(e);crop={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x),h:Math.abs(p.y-drag.y)};drawSnap();});
+view.addEventListener('pointerup',()=>{if(crop&&(crop.w<20||crop.h<10))crop=null;drag=null;drawSnap();$('btnClearCrop').disabled=!crop;});
+
+/* ---------------- OCR ---------------- */
+function preprocess(src,rect){
+  const r=rect||{x:0,y:0,w:src.width,h:src.height};
+  const scale=Math.min(3,Math.max(1,1600/r.w));
+  const c=document.createElement('canvas'); c.width=Math.round(r.w*scale); c.height=Math.round(r.h*scale);
+  const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(src,r.x,r.y,r.w,r.h,0,0,c.width,c.height);
+  const im=x.getImageData(0,0,c.width,c.height), d=im.data, n=c.width*c.height, g=new Uint8Array(n), hist=new Uint32Array(256);
+  let sum=0; for(let i=0;i<n;i++){const v=(0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2])|0;g[i]=v;hist[v]++;sum+=v;}
+  const invert=(sum/n)<120;                       // light text on dark sticker -> dark text on light
+  let acc=0,lo=0,hi=255; for(let v=0;v<256;v++){acc+=hist[v];if(acc>n*0.02){lo=v;break;}} acc=0; for(let v=255;v>=0;v--){acc+=hist[v];if(acc>n*0.02){hi=v;break;}}
+  const span=Math.max(30,hi-lo);
+  for(let i=0;i<n;i++){let v=(g[i]-lo)*255/span;v=v<0?0:v>255?255:v;if(invert)v=255-v;d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255;}
+  x.putImageData(im,0,0); return c;
+}
+let worker=null;
+async function getWorker(){
+  if(worker) return worker;
+  if(!window.Tesseract) throw new Error('OCR library not loaded (check internet connection).');
+  worker=await Tesseract.createWorker('eng',1,{logger:m=>{
+    if(m.status){$('ocrStatus').textContent='OCR: '+m.status+(m.progress?(' '+Math.round(m.progress*100)+'%'):'');$('prog').value=m.progress||0;}}});
+  return worker;
+}
+$('btnOcr').onclick=async()=>{
+  if(!snap) return; $('btnOcr').disabled=true; $('prog').style.display='block';
+  try{
+    const w=await getWorker();
+    const img=preprocess(snap,crop);
+    let texts=[];
+    for(const psm of ['6','7','11']){
+      await w.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ',tessedit_pageseg_mode:psm,preserve_interword_spaces:'1'});
+      const r=await w.recognize(img); texts.push(r.data.text);
+    }
+    const all=texts.join('\n'); $('raw').textContent=all;
+    const prefix=$('prefix').value;
+    let cands=vinCandidates(all,prefix);
+    const qr=cleanUp($('qrVin').value);
+    // prefer an exact hit on the QR VIN, else the prefix-matching candidate seen most often
+    let pick=cands.find(c=>c===qr)||cands[0]||'';
+    $('stVin').value=pick;
+    $('cands').textContent=cands.length?('OCR candidates: '+cands.slice(0,5).join('  |  ')):'No 17-character VIN found. Drag a tighter box around the VIN line and retry, or type it.';
+    $('ocrStatus').textContent=pick?'OCR done – check the characters below.':'OCR finished but no VIN found.';
+  }catch(e){$('ocrStatus').textContent='OCR error: '+e.message;}
+  $('prog').style.display='none'; $('btnOcr').disabled=false; update();
+};
+
+/* ---------------- Step 3: compare ---------------- */
+function boxes(v,diffs,ref){
+  let h='<div class="vin">';
+  for(let i=0;i<17;i++){const ch=v[i]||'·';h+='<span class="'+(diffs.includes(i)?'d':(v[i]&&ref&&ref.length===17?'g':''))+'">'+ch+'</span>';}
+  return h+'</div>';
+}
+function update(){
+  const a=cleanUp($('qrVin').value), b=cleanUp($('stVin').value), p=cleanUp($('prefix').value);
+  const ban=$('banner'), diff=$('diff'); ban.className='';
+  if(a.length<17||b.length<17){
+    ban.innerHTML='Waiting for both VINs…<small>QR: '+a.length+'/17 chars · Sticker: '+b.length+'/17 chars</small>';
+    diff.innerHTML=(a||b)?'<div class="lab">QR (AIS)</div>'+boxes(a,[],null)+'<div class="lab">Sticker</div>'+boxes(b,[],null):''; return null;
+  }
+  const r=compareVin(a,b), pfxOk=a.startsWith(p)&&b.startsWith(p);
+  diff.innerHTML='<div class="lab">QR (AIS)</div>'+boxes(a,r.diffs,b)+'<div class="lab">Sticker</div>'+boxes(b,r.diffs,a);
+  let res;
+  if(r.match&&pfxOk){ban.className='ok';ban.innerHTML='✔ MATCH<small>VIN '+a+' is identical on AIS and sticker</small>';res='MATCH';}
+  else if(r.match){ban.className='bad';ban.innerHTML='⚠ VINs equal but do not start with '+p+'<small>Check the prefix setting / the vehicle</small>';res='PREFIX?';}
+  else{ban.className='bad';ban.innerHTML='✖ NOT MATCH<small>'+r.diffs.length+' character(s) differ (red). If the sticker is clearly correct this may be an OCR mistake – correct the text above or retake the photo. Otherwise STOP and call supervisor.</small>';res='NOT MATCH';}
+  return {a,b,res};
+}
+['qrVin','stVin','prefix'].forEach(id=>$(id).addEventListener('input',()=>{ if(id!=='prefix') $(id).value=$(id).value.toUpperCase(); update(); }));
+
+/* log: add a row once a full comparison exists and the user moves to the next vehicle (or after 1.2 s idle) */
+let logTimer=null, lastLogged='';
+function maybeLog(){
+  clearTimeout(logTimer);
+  logTimer=setTimeout(()=>{const r=update(); if(!r) return; const key=r.a+'|'+r.b+'|'+r.res; if(key===lastLogged) return; lastLogged=key;
+    logRows.unshift({t:new Date().toLocaleString(),op:$('opId').value,a:r.a,b:r.b,res:r.res}); renderLog(); try{localStorage.setItem('vinlog',JSON.stringify(logRows.slice(0,300)));}catch(e){}
+  },1200);
+}
+['qrVin','stVin'].forEach(id=>$(id).addEventListener('input',maybeLog)); $('btnOcr').addEventListener('click',()=>setTimeout(maybeLog,100));
+function renderLog(){
+  $('log').tBodies[0].innerHTML=logRows.slice(0,50).map(r=>'<tr><td>'+r.t+'</td><td>'+r.a+'</td><td>'+r.b+'</td><td><span class="pill '+(r.res==='MATCH'?'ok':'bad')+'">'+r.res+'</span></td></tr>').join('');
+}
+$('btnCsv').onclick=()=>{
+  const csv='time,operator,qr_vin,sticker_vin,result\n'+logRows.map(r=>[r.t,r.op,r.a,r.b,r.res].map(x=>'"'+String(x||'').replace(/"/g,'""')+'"').join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='vin_check_log.csv';a.click();
+};
+$('btnClr').onclick=()=>{logRows=[];lastLogged='';renderLog();try{localStorage.removeItem('vinlog');}catch(e){}};
+$('btnNext').onclick=()=>{
+  $('qrVin').value='';$('stVin').value='';$('raw').textContent='';$('cands').textContent='';$('ocrStatus').textContent='';snap=null;crop=null;lastLogged='';
+  $('btnOcr').disabled=true;$('btnLive').disabled=true; update(); setQr('Point the camera at the QR code.'); startScan();
+};
+try{logRows=JSON.parse(localStorage.getItem('vinlog')||'[]');renderLog();}catch(e){}
+update();
+if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia) listCams(); else $('camSel').innerHTML='<option>Camera API not available (use HTTPS)</option>';
+</script>
+</body>
+</html>
